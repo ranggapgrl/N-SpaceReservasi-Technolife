@@ -56,17 +56,6 @@ class CheckoutController extends Controller
         // Setelah simulasi, tampilkan invoice/status booking seperti biasa.
         return redirect()->route('booking.success', $booking->id)->with('success', 'Pembayaran simulasi selesai.');
     }
-
-    /**
-     * Membuka Snap yang masih aktif atau membuat transaksi baru setelah transaksi lama gagal/kedaluwarsa.
-     *
-     * Jika status Midtrans masih pending, link lama dipakai kembali atau proses retry ditunda
-     * supaya pelanggan tidak mendapat dua transaksi aktif untuk booking yang sama.
-     *
-     * @param  string  $bookingCode  Kode booking yang akan dilanjutkan pembayarannya.
-     * @param  PaymentServiceInterface  $paymentService  Layanan untuk membuat transaksi Midtrans baru.
-     * @return RedirectResponse Redirect ke invoice, pesan error, atau halaman pembayaran Midtrans.
-     */
     public function pay(string $bookingCode, PaymentServiceInterface $paymentService): RedirectResponse
     {
         try {
