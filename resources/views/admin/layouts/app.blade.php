@@ -19,15 +19,21 @@
 
     <div class="flex h-screen overflow-hidden relative">
 
-<!-- Sidebar -->
+        <!-- Sidebar -->
         <aside
             :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full'"
             class="fixed md:static inset-y-0 left-0 z-50 w-64 bg-white text-[#1b1c1c] flex-shrink-0 flex flex-col h-full transition-transform duration-300 ease-in-out md:translate-x-0 border-r border-gray-200 shadow-xs"
         >
             <!-- Logo -->
-            <div class="h-20 flex items-center px-6 border-b border-gray-100 flex-shrink-0 justify-between">
-                <h2 class="font-bold text-xl tracking-wide font-headline text-[#1b1c1c]"><span style="color: #b1002c">NEEDS </span> study space Admin</h2>
-                <button @click="sidebarOpen = false" class="md:hidden text-gray-400 hover:text-gray-600">
+            <div class="h-20 flex items-center px-6 border-b border-gray-100 flex-shrink-0 justify-between gap-3">
+                <a href="{{ route('admin.dashboard') }}" class="flex items-center min-w-0">
+                    <img
+                        src="{{ asset('images/logo-nss.png') }}"
+                        alt="Needs Study Space"
+                        class="h-14 w-auto max-w-[175px] object-contain"
+                    >
+                </a>
+                <button @click="sidebarOpen = false" class="md:hidden text-gray-400 hover:text-gray-600 flex-shrink-0" aria-label="Tutup menu">
                     <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
                     </svg>
@@ -111,6 +117,7 @@
                     Pendapatan
                 </a>
             </nav>
+
             <!-- Logout -->
             <div class="p-4 border-t border-gray-100 flex-shrink-0">
                 <form action="{{ route('admin.logout') }}" method="POST">

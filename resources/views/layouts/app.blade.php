@@ -85,15 +85,17 @@
     .nv-bar { display: flex; align-items: center; gap: .75rem; height: 3.5rem; padding: 0 .5rem 0 1rem;
               background: var(--nv-bg); border: 1px solid var(--nv-border); border-radius: 16px;
               box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 10px 24px -14px rgba(0,0,0,.15); }
-    .nv-brand { margin-right: auto; font-family: 'Poppins', sans-serif; font-size: 1.0625rem; font-weight: 700; letter-spacing: -.01em; color: var(--nv-text); white-space: nowrap; }
+    .nv-brand { margin-right: auto; display: inline-flex; align-items: center; flex-shrink: 0; }
     .nv-brand:hover { opacity: .85; }
+    .nv-brand .nf-crop { width: 7.25rem; aspect-ratio: 368 / 102; }
+    .nv-brand img { width: 121.5%; height: 438.2%; left: -12.8%; top: -164.7%; }
 
     /* tautan */
     .nv-links { display: none; flex: 1; align-items: center; justify-content: center; gap: .25rem; margin: 0; padding: 0; list-style: none; }
     .nv-link { position: relative; display: block; padding: .5rem .875rem; border-radius: 10px; font-size: .875rem; font-weight: 500; color: var(--nv-muted); }
     .nv-link:hover { color: var(--n-primary, #DC143C); }
     .nv-link.is-active { color: var(--n-primary, #DC143C); font-weight: 600; }
-    .nv-link:focus-visible, .nv-icon-btn:focus-visible, .nv-cta:focus-visible { outline: 2px solid var(--n-primary, #DC143C); outline-offset: 2px; }
+    .nv-brand:focus-visible, .nv-link:focus-visible, .nv-icon-btn:focus-visible, .nv-cta:focus-visible { outline: 2px solid var(--n-primary, #DC143C); outline-offset: 2px; border-radius: 8px; }
 
     /* aksi */
     .nv-actions { display: flex; align-items: center; gap: .25rem; }
@@ -105,6 +107,7 @@
 
     @media (min-width: 768px) {
         .nv-brand { margin-right: 0; }
+        .nv-brand .nf-crop { width: 7.75rem; }
         .nv-links { display: flex; }
         .nv-cta { display: inline-flex; }
         .nv-burger { display: none; }
@@ -188,7 +191,9 @@
             @click.away="open = false" @keydown.escape.window="open = false">
         <div class="nv-wrap">
             <div class="nv-bar">
-                <a href="{{ url('/') }}" class="nv-brand" @click="goHome($event)">NEEDS study <span style="color: #DC143C;">space</span></a>
+                <a href="{{ url('/') }}" class="nv-brand" @click="goHome($event)" aria-label="Needs Study Space, ke beranda">
+                    <span class="nf-crop"><img src="{{ asset('images/logo-nss.png') }}" alt="Needs Study Space"></span>
+                </a>
     
                 <ul class="nv-links">
                     <li><a href="{{ url('/') }}" @click="goHome($event)" class="nv-link {{ $navCurrent === 'home' ? 'is-active' : '' }}"

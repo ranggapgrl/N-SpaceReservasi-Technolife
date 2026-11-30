@@ -8,6 +8,64 @@
     $catalog = $products->mapWithKeys(function ($p) {
         return [$p->id => ['name' => $p->name, 'price' => (int) $p->price]];
     });
+
+    // Helper ambil semua foto venue dari folder lokal (berdasarkan slug nama / ID) & database
+    $resolveRoomImages = function ($room) {
+        $list = collect();
+
+        // 1. Cek folder lokal berdasarkan slug nama venue (misal: public/images/venue/meeting-room-a/)
+        //    dan berdasarkan ID venue (misal: public/images/venue/1/)
+        $slug = \Illuminate\Support\Str::slug($room->name);
+        $candidateDirs = array_unique([
+            "images/venue/{$slug}",
+            "images/venue/{$room->id}",
+            "images/rooms/{$slug}",
+            "images/rooms/{$room->id}",
+        ]);
+
+        foreach ($candidateDirs as $dir) {
+            $fullDir = public_path($dir);
+            if (is_dir($fullDir)) {
+                $files = glob($fullDir . '/*.{jpg,jpeg,png,webp,JPG,JPEG,PNG,WEBP}', GLOB_BRACE) ?: [];
+                natcasesort($files);
+                foreach ($files as $file) {
+                    $list->push(asset($dir . '/' . basename($file)));
+                }
+            }
+        }
+
+        // 2. Gabungkan dengan foto dari database (kolom images / gallery / photos / image_url)
+        $raw = $room->images ?? $room->gallery ?? $room->photos ?? $room->image_urls ?? null;
+
+        if (is_string($raw)) {
+            $decoded = json_decode($raw, true);
+            $raw = json_last_error() === JSON_ERROR_NONE ? $decoded : [$raw];
+        } elseif ($raw instanceof \Illuminate\Support\Collection) {
+            $raw = $raw->map(fn ($item) => is_string($item) ? $item : ($item->url ?? $item->image_url ?? $item->path ?? null))->all();
+        }
+
+        if (is_array($raw)) {
+            foreach ($raw as $item) {
+                $path = is_string($item)
+                    ? $item
+                    : (is_array($item) ? ($item['url'] ?? $item['image_url'] ?? $item['path'] ?? null) : ($item->url ?? $item->image_url ?? null));
+                if ($path) {
+                    $list->push(str_starts_with($path, 'http') || str_starts_with($path, '/') ? $path : asset($path));
+                }
+            }
+        }
+
+        if ($room->image_url) {
+            $mainImg = str_starts_with($room->image_url, 'http') || str_starts_with($room->image_url, '/')
+                ? $room->image_url
+                : asset($room->image_url);
+            $list->push($mainImg);
+        }
+
+        return $list->unique()->values();
+    };
+
+    $roomImagesMap = $rooms->mapWithKeys(fn ($room) => [(string) $room->id => $resolveRoomImages($room)]);
 @endphp
 
 @include('partials.nss-style')
@@ -28,7 +86,7 @@
 
     /* Progress bar langkah-langkah */
     .nss-steps { display: flex; gap: .375rem; padding-bottom: .625rem; }
-    .nss-step { flex: 1; min-width: 0; } /* flex:1 = lebar sama rata */
+    .nss-step { flex: 1; min-width: 0; }
     .nss-step-btn { display: block; width: 100%; text-align: left; }
     .nss-step-btn:disabled { cursor: default; }
     .nss-step-bar { display: block; height: 3px; border-radius: 99px; background: var(--nss-line); overflow: hidden; }
@@ -44,53 +102,63 @@
     /* Kolom ringkasan baru dipisah pada desktop agar konten form tetap lega. */
     .nss-bk-grid { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; padding-bottom: 1rem; }
 
-    /* ── Penyesuaian Responsif Mobile Agar ke Tengah ───────────────────── */
+    /* ── Penyesuaian Responsif Mobile Agar ke Tengah & Anti-Overflow ──── */
     .nss-bk-form-inner {
         order: 1;
         min-width: 0;
+        box-sizing: border-box;
         display: flex;
         flex-direction: column;
         width: 100%;
         max-width: 38rem;
         margin-inline: auto;
-        padding-inline: 1rem;
+        padding-inline: .75rem;
+    }
+    @media (min-width: 480px) {
+        .nss-bk-form-inner { padding-inline: 1rem; }
     }
 
     /* Kartu ringkasan: tersembunyi di mobile, tampil saat Alpine.js tambah class is-open */
     .nss-bk-aside {
         order: 2;
         display: none;
+        box-sizing: border-box;
         width: 100%;
         max-width: 38rem;
         margin: 1.5rem auto 0 auto;
+        padding-inline: .75rem;
     }
     .nss-bk-aside.is-open { display: block; }
+    @media (min-width: 480px) {
+        .nss-bk-aside { padding-inline: 1rem; }
+    }
 
     /* clamp(min, preferred, max) = ukuran font responsif */
     .nss-title { font-size: clamp(1.125rem, 3vw, 1.375rem); line-height: 1.2; font-weight: 700; letter-spacing: -.015em; }
     .nss-lead { margin-top: .125rem; max-width: 30rem; font-size: .8125rem; line-height: 1.4; color: var(--nss-muted); }
-    .nss-panel { outline: none; padding-bottom: .5rem; width: 100%; max-width: 38rem; margin-inline: auto; }
-    .nss-step-body { margin-top: .5rem; }
+    .nss-panel { outline: none; padding-bottom: .5rem; width: 100%; max-width: 38rem; margin-inline: auto; min-width: 0; }
+    .nss-step-body { margin-top: .5rem; min-width: 0; }
     .nss-alert { margin-bottom: .75rem; padding: .625rem .75rem; border: 1px solid #fecaca; border-radius: 8px; background: #fef2f2; color: #b91c1c; font-size: .875rem; }
 
     /* Input form */
     .nss-bk .nss-label { font-size: .8125rem; margin-bottom: .375rem; display: block; font-weight: 500; }
     .nss-bk .nss-field { width: 100%; box-sizing: border-box; padding: 0 0.875rem; border: 1px solid var(--nss-line); background: #fff; height: 2.75rem; font-size: 1rem; border-radius: 8px; transition: border-color .15s, box-shadow .15s; }
     .nss-bk .nss-field:focus { border-color: var(--nss-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--nss-primary) 18%, transparent); outline: none; }
+    .nss-bk textarea.nss-field { height: auto; padding: .625rem 0.875rem; }
     .nss-time-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; margin-top: 0; align-items: start; }
     .nss-field-error { margin-top: .25rem; color: #b91c1c; font-size: .75rem; }
     .nss-bk .nss-btn { height: 3rem; padding: 0 1.5rem; font-size: .875rem; min-width: 8rem; border-radius: 8px; }
 
-    /* Kartu pilihan tarif: gap dikecilkan agar tombol Lanjut tidak terpotong */
+    /* Kartu pilihan tarif */
     .nss-tarifs { display: grid; gap: .4rem; width: 100%; margin-inline: auto; }
     .nss-tarif { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .5rem; padding: .625rem .875rem; background: #fff; border: 2px solid var(--nss-line); border-radius: 10px; cursor: pointer; transition: border-color .2s, background .2s; }
     label:hover > .nss-tarif { border-color: color-mix(in srgb, var(--nss-primary) 35%, var(--nss-line)); }
     input:checked + .nss-tarif { border-color: var(--nss-primary); background: color-mix(in srgb, var(--nss-primary) 5%, #fff); }
     input:focus-visible + .nss-tarif { outline: 2px solid var(--nss-primary); outline-offset: 2px; }
 
-    /* Radio kustom: box-shadow inset meniru tampilan radio button lingkaran */
+    /* Radio kustom */
     .nss-dot { flex: none; width: 18px; height: 18px; border-radius: 50%; color: var(--nss-primary); box-shadow: inset 0 0 0 2px #c3cece; transition: box-shadow .2s ease-out; }
-    input:checked + .nss-tarif .nss-dot { box-shadow: inset 0 0 0 6px currentColor; } /* terisi penuh saat dipilih */
+    input:checked + .nss-tarif .nss-dot { box-shadow: inset 0 0 0 6px currentColor; }
     .nss-tarif-name { flex: 1 1 auto; font-size: .9375rem; font-weight: 600; }
     .nss-tarif-price { margin-left: auto; font-size: clamp(1.125rem, 4vw, 1.5rem); font-weight: 700; line-height: 1.1; white-space: nowrap; }
     .nss-tarif-price .rp  { font-size: .8125rem; font-weight: 600; }
@@ -98,9 +166,9 @@
     .nss-bk .nss-tarif-price { font-size: 1.0625rem; }
     .nss-bk .nss-tarif-price .rp { font-size: .75rem; }
 
-    /* Pilihan jenis tempat: dua kartu berdampingan, masing-masing menjelaskan isinya */
+    /* Pilihan jenis tempat */
     .nss-modes { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; }
-    .nss-modes > label { display: block; }
+    .nss-modes > label { display: block; min-width: 0; }
     .nss-mode-card { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: .75rem; row-gap: .125rem; align-items: start; height: 100%; box-sizing: border-box; padding: .875rem 1rem; }
     .nss-mode-card .nss-dot { grid-row: 1 / span 3; margin-top: .125rem; }
     .nss-mode-name { font-size: .9375rem; font-weight: 600; }
@@ -108,35 +176,278 @@
     .nss-mode-spec { margin-top: .375rem; font-size: .75rem; font-weight: 500; font-variant-numeric: tabular-nums; }
     @media (min-width: 640px) { .nss-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
-    /* Daftar venue: satu baris per ruangan, terpilih ditandai garis dan titik yang sama dengan radio lain */
-    .nss-venues { display: grid; gap: .5rem; margin-top: .5rem; }
-    .nss-venue { display: flex; align-items: flex-start; gap: .875rem; width: 100%; box-sizing: border-box; padding: .875rem 1rem; text-align: left; background: #fff; border: 2px solid var(--nss-line); border-radius: 10px; cursor: pointer; transition: border-color .2s, background .2s; }
-    .nss-venue:hover:not(:disabled) { border-color: color-mix(in srgb, var(--nss-primary) 35%, var(--nss-line)); }
-    .nss-venue[aria-pressed="true"] { border-color: var(--nss-primary); background: color-mix(in srgb, var(--nss-primary) 5%, #fff); }
-    .nss-venue[aria-pressed="true"] .nss-dot { box-shadow: inset 0 0 0 6px currentColor; }
-    .nss-venue:focus-visible { outline: 2px solid var(--nss-primary); outline-offset: 2px; }
-    .nss-venue:disabled { opacity: .6; cursor: not-allowed; }
-    .nss-venue-img { flex: none; width: 5rem; height: 5rem; object-fit: cover; border-radius: 8px; background: #e5eaea; }
-    .nss-venue-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .125rem; }
-    .nss-venue-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; }
-    .nss-venue-name { font-size: .9375rem; font-weight: 600; }
-    .nss-venue-type { font-size: .8125rem; color: var(--nss-muted); }
-    .nss-venue-spec { display: flex; flex-wrap: wrap; gap: .125rem 1rem; margin-top: .375rem; font-size: .8125rem; font-variant-numeric: tabular-nums; }
-    .nss-venue-spec b { font-weight: 600; }
-    .nss-venue-desc { margin-top: .375rem; font-size: .8125rem; line-height: 1.45; color: var(--nss-muted); }
-    .nss-venue-fac { font-size: .75rem; line-height: 1.45; color: var(--nss-muted); }
-    .nss-venue-warn { margin-top: .375rem; font-size: .8125rem; font-weight: 500; color: #b91c1c; }
-    @media (min-width: 640px) { .nss-venue-img { width: 7rem; height: 7rem; } }
+    /* Pilihan metode pembayaran (Langkah 4) */
+    .nss-pay-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+    .nss-pay-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: .625rem; }
+    .nss-pay-options > label { display: block; }
+    .nss-pay-card { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: .75rem; row-gap: .125rem; align-items: start; height: 100%; box-sizing: border-box; padding: .875rem 1rem; }
+    .nss-pay-card .nss-dot { grid-row: 1 / span 2; margin-top: .125rem; }
+    .nss-pay-name { font-size: .9375rem; font-weight: 600; }
+    .nss-pay-desc { font-size: .8125rem; line-height: 1.4; color: var(--nss-muted); }
+    @media (min-width: 520px) { .nss-pay-options { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
-    /* Galeri mobile mengikuti lebar kolom; tinggi dibatasi agar rasio gambar
-       tidak memicu overflow horizontal pada layar sempit. */
+    /* ── Daftar Venue dengan Preview di Setiap Kartu (Responsif Mobile) ─── */
+    .nss-venues { display: grid; gap: .75rem; margin-top: .5rem; min-width: 0; }
+    .nss-venue {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+        text-align: left;
+        background: #fff;
+        border: 2px solid var(--nss-line);
+        border-radius: 12px;
+        overflow: hidden;
+        cursor: pointer;
+        transition: border-color .2s, background .2s;
+    }
+    .nss-venue:hover:not(.is-disabled) { border-color: color-mix(in srgb, var(--nss-primary) 40%, var(--nss-line)); }
+    .nss-venue.is-selected { border-color: var(--nss-primary); background: color-mix(in srgb, var(--nss-primary) 5%, #fff); }
+    .nss-venue.is-selected .nss-dot { box-shadow: inset 0 0 0 6px currentColor; }
+    .nss-venue:focus-visible { outline: 2px solid var(--nss-primary); outline-offset: 2px; }
+    .nss-venue.is-disabled { opacity: .65; cursor: not-allowed; }
+
+    /* Area Preview Foto per Venue */
+    .nss-venue-media {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        background: #e5eaea;
+        overflow: hidden;
+        flex: none;
+    }
+    @media (min-width: 640px) {
+        .nss-venue { flex-direction: row; align-items: stretch; }
+        .nss-venue-media { width: 13.5rem; aspect-ratio: auto; min-height: 10.5rem; }
+    }
+    .nss-venue-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .nss-venue-img-fallback { width: 100%; height: 100%; display: grid; place-items: center; padding: .75rem; text-align: center; box-sizing: border-box; background: #eef3f3; color: var(--nss-muted); font-size: .9375rem; font-weight: 700; }
+
+    /* Kontrol Carousel / Slider Foto */
+    .nss-venue-slide-btn {
+        position: absolute;
+        top: 50%;
+        transform: translateY(-50%);
+        z-index: 4;
+        display: grid;
+        place-items: center;
+        width: 2rem;
+        height: 2rem;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, .92);
+        color: var(--nss-ink);
+        border: 1px solid var(--nss-line);
+        cursor: pointer;
+        transition: background .15s, opacity .15s;
+    }
+    .nss-venue-slide-btn:hover:not(:disabled) { background: #fff; }
+    .nss-venue-slide-btn:disabled { opacity: .45; cursor: default; }
+    .nss-venue-slide-btn.prev { left: .5rem; }
+    .nss-venue-slide-btn.next { right: .5rem; }
+    .nss-venue-photo-count {
+        position: absolute;
+        top: .5rem;
+        left: .5rem;
+        z-index: 4;
+        padding: .2rem .5rem;
+        border-radius: 6px;
+        background: rgba(15, 23, 42, .75);
+        color: #fff;
+        font-size: .6875rem;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+    }
+
+    /* Tombol "Lihat Preview" di pojok gambar setiap venue */
+    .nss-venue-preview-btn {
+        position: absolute;
+        bottom: .5rem;
+        right: .5rem;
+        z-index: 4;
+        display: inline-flex;
+        align-items: center;
+        gap: .3rem;
+        padding: .35rem .65rem;
+        border-radius: 8px;
+        background: rgba(15, 23, 42, .85);
+        color: #fff;
+        font-size: .75rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background .15s, transform .15s;
+    }
+    .nss-venue-preview-btn:hover { background: rgba(15, 23, 42, .98); }
+    .nss-venue-preview-btn:active { transform: scale(.96); }
+
+    .nss-venue-body { flex: 1; min-width: 0; padding: .875rem 1rem; display: flex; flex-direction: column; gap: .2rem; overflow-wrap: break-word; }
+    .nss-venue-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; }
+    .nss-venue-name { font-size: .9375rem; font-weight: 700; line-height: 1.3; color: var(--nss-ink); }
+    .nss-venue-type { font-size: .8125rem; color: var(--nss-muted); }
+    .nss-venue-spec { display: flex; flex-wrap: wrap; gap: .125rem .875rem; margin-top: .375rem; font-size: .8125rem; font-variant-numeric: tabular-nums; }
+    .nss-venue-spec b { font-weight: 600; }
+    .nss-venue-desc { margin-top: .375rem; font-size: .8125rem; line-height: 1.45; color: var(--nss-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .nss-venue-fac { margin-top: .25rem; font-size: .75rem; line-height: 1.45; color: var(--nss-muted); }
+    .nss-venue-warn { margin-top: .375rem; font-size: .8125rem; font-weight: 500; color: #b91c1c; }
+
+    /* ── Modal Preview Venue dengan Carousel Responsif ─────────────────── */
+    .nss-modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 60;
+        display: flex;
+        align-items: flex-end;
+        justify-content: center;
+        padding: 0;
+        background: rgba(15, 23, 42, .65);
+    }
+    @media (min-width: 640px) {
+        .nss-modal-backdrop { align-items: center; padding: 1rem; }
+    }
+    .nss-modal-card {
+        width: 100%;
+        max-width: 34rem;
+        max-height: 92dvh;
+        display: flex;
+        flex-direction: column;
+        background: #fff;
+        border-radius: 16px 16px 0 0;
+        overflow: hidden;
+        box-shadow: 0 20px 40px rgba(15, 23, 42, .25);
+    }
+    @media (min-width: 640px) {
+        .nss-modal-card { border-radius: 14px; }
+    }
+    .nss-modal-carousel {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 16 / 10;
+        max-height: 18rem;
+        background: #1e293b;
+        overflow: hidden;
+        flex: none;
+    }
+    .nss-modal-track {
+        display: flex;
+        width: 100%;
+        height: 100%;
+        transition: transform .3s ease-out;
+    }
+    .nss-modal-slide {
+        flex: 0 0 100%;
+        width: 100%;
+        height: 100%;
+    }
+    .nss-modal-dots {
+        position: absolute;
+        bottom: .625rem;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 5;
+        display: flex;
+        align-items: center;
+        gap: .4rem;
+        padding: .25rem .5rem;
+        border-radius: 999px;
+        background: rgba(15, 23, 42, .55);
+    }
+    .nss-modal-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        border: 0;
+        padding: 0;
+        background: rgba(255, 255, 255, .45);
+        cursor: pointer;
+        transition: transform .2s, background .2s;
+    }
+    .nss-modal-dot.is-active {
+        background: #fff;
+        transform: scale(1.35);
+    }
+    .nss-modal-thumbs {
+        display: flex;
+        gap: .5rem;
+        padding: .625rem 1.125rem 0;
+        overflow-x: auto;
+        flex: none;
+    }
+    .nss-modal-thumb {
+        flex: none;
+        width: 3.5rem;
+        height: 2.5rem;
+        border-radius: 6px;
+        overflow: hidden;
+        border: 2px solid transparent;
+        opacity: .6;
+        cursor: pointer;
+        padding: 0;
+        background: #e5eaea;
+        transition: opacity .15s, border-color .15s;
+    }
+    .nss-modal-thumb.is-active {
+        border-color: var(--nss-primary);
+        opacity: 1;
+    }
+    .nss-modal-thumb img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+    }
+    .nss-modal-close {
+        position: absolute;
+        top: .625rem;
+        right: .625rem;
+        z-index: 5;
+        display: grid;
+        place-items: center;
+        width: 2.25rem;
+        height: 2.25rem;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, .94);
+        color: var(--nss-ink);
+        border: 1px solid var(--nss-line);
+        cursor: pointer;
+    }
+    .nss-modal-body {
+        padding: .875rem 1.125rem 1rem;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: .625rem;
+    }
+    .nss-modal-fac-list { display: flex; flex-wrap: wrap; gap: .375rem; margin-top: .25rem; }
+    .nss-modal-fac-tag { padding: .25rem .55rem; border-radius: 6px; background: var(--nss-paper); border: 1px solid var(--nss-line); font-size: .75rem; color: var(--nss-ink); }
+    .nss-modal-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: .75rem;
+        padding: .75rem 1.125rem calc(.75rem + env(safe-area-inset-bottom, 0px));
+        border-top: 1px solid var(--nss-line);
+        background: var(--nss-paper);
+    }
+    .nss-modal-btn-secondary {
+        height: 2.75rem;
+        padding: 0 1rem;
+        border-radius: 8px;
+        border: 1px solid var(--nss-line);
+        background: #fff;
+        font-size: .875rem;
+        font-weight: 600;
+        color: var(--nss-ink);
+        cursor: pointer;
+    }
+
+    /* Galeri mobile Open Space */
     .nss-areas-head { margin-top: .625rem; font-size: .9375rem; font-weight: 600; }
     .nss-gal-frame { width: 100%; min-width: 0; height: clamp(10rem, 52vw, 13rem); min-height: 0; max-height: none; margin-top: .375rem; aspect-ratio: auto; }
     @media (min-width: 640px)  { .nss-gal-frame { height: auto; max-height: 240px; aspect-ratio: 16 / 6; } }
     @media (min-width: 1024px) { .nss-gal-frame { max-height: 280px; aspect-ratio: 16 / 6; } }
     .nss-tabs-wrap { margin-top: .375rem; }
 
-    /* Paket tetap selebar form; tanggal dan jumlah orang dibagi setelah ruang cukup. */
+    /* Step 2 */
     .nss-step2 { display: grid; gap: 1.25rem; width: 100%; }
     .nss-package-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
     .nss-package-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; margin-top: .5rem; }
@@ -145,22 +456,18 @@
     label:hover > .nss-package-card { border-color: color-mix(in srgb, var(--nss-primary) 35%, var(--nss-line)); }
     input:checked + .nss-package-card { border-color: var(--nss-primary); background: color-mix(in srgb, var(--nss-primary) 5%, #fff); }
     input:focus-visible + .nss-package-card { outline: 2px solid var(--nss-primary); outline-offset: 2px; }
-    .nss-package-card-name { font-size: .9375rem; font-weight: 600; }
-    .nss-package-card-duration { font-size: .8125rem; color: var(--nss-muted); }
-    .nss-package-card-price { font-size: .875rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-    .nss-package-card-name { grid-column: 1; }
-    .nss-package-card-duration { grid-column: 1; }
-    .nss-package-card-price { grid-column: 2; grid-row: 1 / span 2; max-width: 9rem; text-align: right; line-height: 1.35; }
+    .nss-package-card-name { font-size: .9375rem; font-weight: 600; grid-column: 1; }
+    .nss-package-card-duration { font-size: .8125rem; color: var(--nss-muted); grid-column: 1; }
+    .nss-package-card-price { font-size: .875rem; font-weight: 600; font-variant-numeric: tabular-nums; grid-column: 2; grid-row: 1 / span 2; max-width: 9rem; text-align: right; line-height: 1.35; }
     .nss-date-participant-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 1.25rem; }
     .nss-date-column { min-width: 0; display: flex; flex-direction: column; gap: .75rem; }
     .nss-attendee-panel { min-width: 0; padding: 1rem; border: 1px solid var(--nss-line); border-radius: 12px; background: #fff; }
     .nss-capacity-warning { margin-bottom: .75rem; padding: .75rem; border: 1px solid #fed7aa; border-radius: 8px; background: #fff7ed; color: #9a3412; font-size: .875rem; }
     .nss-schedule-list { display: grid; gap: .75rem; }
     .nss-schedule-card { min-width: 0; padding: 1rem; border: 1px solid var(--nss-line); border-radius: 12px; background: #fff; }
-    /* float:left + width:100% membuat legend jadi judul biasa di dalam kartu (tidak menembus garis border) */
     .nss-schedule-card legend { float: left; width: 100%; max-width: 100%; margin: 0 0 .75rem; padding: 0; color: var(--nss-ink); font-size: .875rem; font-weight: 600; line-height: 1.4; }
     .nss-schedule-card legend + * { clear: both; }
-    .nss-cal { width: 100%; max-width: 22rem; background: #fff; border: 1px solid var(--nss-line); border-radius: 10px; padding: .75rem; }
+    .nss-cal { width: 100%; max-width: 22rem; box-sizing: border-box; background: #fff; border: 1px solid var(--nss-line); border-radius: 10px; padding: .75rem; }
     .nss-stepper { display: flex; max-width: 12rem; height: 2.75rem; border: 1px solid var(--nss-line); border-radius: 8px; background: #fff; overflow: hidden; }
     .nss-stepper:focus-within { border-color: var(--nss-primary); }
     .nss-stepper > button { display: grid; place-items: center; width: 2.75rem; transition: background .15s; }
@@ -170,7 +477,7 @@
     .nss-stepper-val input { width: 2rem; padding: 0; border: 0; background: none; text-align: center; font: inherit; font-weight: 700; color: inherit; outline: none; }
     .nss-note { margin-top: .5rem; font-size: .875rem; color: var(--nss-muted); }
 
-    /* ── Kalender kustom (tanggal ditutup admin tidak bisa diklik) ─────── */
+    /* Kalender kustom */
     .nss-cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: .5rem; }
     .nss-cal-head button { width: 2rem; height: 2rem; border-radius: 6px; font-size: 1.125rem; }
     .nss-cal-head button:hover:not(:disabled) { background: var(--nss-paper); }
@@ -192,7 +499,7 @@
     .nss-list > li { display: flex; align-items: center; gap: .75rem; padding: .625rem 0; }
     .nss-list > li + li { border-top: 1px solid var(--nss-line); }
     .nss-thumb { flex: none; width: 3.5rem; height: 3.5rem; overflow: hidden; border-radius: 8px; background: #e5eaea; }
-    .nss-thumb img { width: 100%; height: 100%; object-fit: cover; } /* cover = gambar mengisi kotak tanpa distorsi */
+    .nss-thumb img { width: 100%; height: 100%; object-fit: cover; }
     .nss-item { flex: 1; min-width: 0; }
     .nss-item h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9375rem; font-weight: 600; }
     .nss-ctl { flex: none; display: flex; justify-content: flex-end; width: 6.5rem; }
@@ -207,12 +514,13 @@
     /* Form data pemesan */
     .nss-fields { display: grid; gap: 1rem; width: 100%; max-width: 28rem; margin-inline: auto; }
 
-    /* Bar aksi selalu terjangkau di bawah area konten booking. */
-    .nss-bar { position: sticky; bottom: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: auto -1rem 0; padding: .75rem 1rem calc(.75rem + env(safe-area-inset-bottom, 0px)); background: var(--nss-paper); border-top: 1px solid var(--nss-line); box-shadow: 0 -6px 16px -10px rgba(15, 30, 40, .18); }
+    /* Bar aksi */
+    .nss-bar { position: sticky; bottom: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: auto 0 0; padding: .75rem .75rem calc(.75rem + env(safe-area-inset-bottom, 0px)); background: var(--nss-paper); border-top: 1px solid var(--nss-line); box-shadow: 0 -6px 16px -10px rgba(15, 30, 40, .18); }
+    @media (min-width: 480px) { .nss-bar { padding-inline: 1rem; } }
     .nss-bar-info  { min-width: 0; margin-right: auto; }
     .nss-bar-total { font-size: 1.125rem; font-weight: 700; line-height: 1.2; color: var(--nss-primary); font-variant-numeric: tabular-nums; }
 
-    /* Kartu ringkasan mengikuti contoh visual, sementara rincian tetap tersedia pada langkah lanjutan. */
+    /* Kartu ringkasan */
     .nss-pass { background: #fff; border: 1px solid #e4e5e7; border-radius: 14px; box-shadow: 0 2px 8px rgba(0, 0, 0, .03); overflow: hidden; color: var(--nss-ink); }
     .nss-pass-body { padding: 2rem 2.25rem 0; }
     .nss-pass-title { margin-bottom: 1.25rem; color: var(--nss-muted); font-size: .875rem; }
@@ -238,25 +546,24 @@
         .nss-pass-body { padding-inline: 1.25rem; }
         .nss-pass-foot { padding-inline: 1.25rem; }
         .nss-total-price { font-size: 1.375rem; }
+        .nss-bk .nss-btn { min-width: 0; padding: 0 1.125rem; }
+        .nss-tarif { padding: .75rem; }
+        .nss-package-card { padding-inline: .75rem; }
     }
 
-    /* HP sangat kecil (<380px) */
-    @media (max-width: 380px) { .nss-bk .nss-btn { min-width: 0; padding: 0 1.125rem; } .nss-tarif { padding: .75rem; } .nss-package-card { padding-inline: .75rem; } }
-
-    /* Tablet (>=640px) */
     @media (min-width: 640px) {
         .nss-bk-main    { padding-top: .75rem; }
         .nss-bk-form-inner { width: 100%; max-width: 40rem; margin-inline: auto; }
         .nss-bar        { margin-inline: 0; padding-inline: 0; box-shadow: none; }
         .nss-panel      { padding-bottom: .75rem; }
         .nss-tarif      { padding: .75rem 1rem; }
-        .nss-bk-aside   { max-width: 22rem; }
+        .nss-bk-aside   { max-width: 22rem; padding-inline: 0; }
         .nss-package-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
         .nss-package-card { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: .25rem; min-height: 7.5rem; }
         .nss-package-card-name, .nss-package-card-duration, .nss-package-card-price { max-width: 100%; }
         .nss-package-card-price { font-size: .8125rem; text-align: left; white-space: nowrap; }
         .nss-time-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-        .nss-time-fields .nss-label { min-height: 2.5em; } /* cadangkan 2 baris agar kedua input sejajar */
+        .nss-time-fields .nss-label { min-height: 2.5em; }
     }
 
     @media (min-width: 768px) {
@@ -264,17 +571,15 @@
         .nss-attendee-panel { position: sticky; top: .25rem; }
     }
 
-    /* Desktop: ringkasan sticky di samping form, dengan lebar yang tetap terbaca. */
     @media (min-width: 1024px) {
         .nss-bk-main  { padding-top: 1rem; padding-bottom: 1rem; }
         .nss-bk-grid  { grid-template-columns: minmax(0, 1fr) 22rem; gap: 2rem; max-width: 66rem; margin-inline: auto; width: 100%; }
-        .nss-bk-aside { order: 2; display: block !important; position: sticky; top: 1rem; max-width: none; margin: 0; }
-        .nss-bk-form-inner { order: 1; max-width: none; margin: 0; }
+        .nss-bk-aside { order: 2; display: block !important; position: sticky; top: 1rem; max-width: none; margin: 0; padding-inline: 0; }
+        .nss-bk-form-inner { order: 1; max-width: none; margin: 0; padding-inline: 0; }
         .nss-bar      { position: static; margin-top: 1rem; padding: .875rem 0 0; box-shadow: none; justify-content: flex-end; }
         .nss-bar-totalbox { display: none; }
     }
 
-    /* Matikan animasi jika pengguna aktifkan Reduce Motion di sistem */
     @media (prefers-reduced-motion: reduce) {
         .nss-bk *, .nss-bk *::before, .nss-bk *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
     }
@@ -285,7 +590,6 @@
     .nss-upload-box.has-file { border-color: var(--nss-primary); background: #eef7f5; }
     .nss-upload-box.has-error { border-color: #b91c1c; }
 
-    /* Input file asli disembunyikan (opacity:0). Klik kotak = klik input karena inset:0 */
     .nss-upload-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
     .nss-upload-icon  { font-size: 2rem; margin-bottom: .375rem; }
     .nss-upload-label { font-size: .875rem; font-weight: 600; color: var(--nss-ink); }
@@ -301,7 +605,7 @@
     .nss-ktm-info svg { flex: none; margin-top: 1px; }
 </style>
 
-<div id="booking-wizard" x-data="bookingWizard()" data-blocked="{{ json_encode($blockedDates ?? []) }}" class="nss nss-bk">
+<div id="booking-wizard" x-data="bookingWizard()" data-blocked="{{ json_encode($blockedDates ?? []) }}" class="nss nss-bk" @keydown.escape.window="closeVenuePreview()">
 
     <!-- Header -->
     <header class="nss-bk-head">
@@ -325,7 +629,6 @@
     </header>
 
     <main class="nss-wrap nss-bk-main">
-        {{-- enctype="multipart/form-data" WAJIB agar file KTM terkirim ke server. --}}
         <form action="{{ route('booking.store') }}" method="POST" id="bookingForm"
             enctype="multipart/form-data"
             @submit="submitBooking($event)" class="nss-form-wrapper">
@@ -400,7 +703,6 @@
                                 <section x-show="form.booking_type === 'open_space'" aria-labelledby="areas-title">
                                     <h2 id="areas-title" class="nss-display nss-areas-head">Area di dalam Needs Study Space</h2>
 
-                                    {{-- Galeri 12 foto area, slideshow otomatis 3 detik --}}
                                     <div class="nss-gal-frame"
                                         @touchstart.passive="touchX=$event.changedTouches[0].clientX"
                                         @touchend.passive="swipe($event.changedTouches[0].clientX)">
@@ -412,7 +714,6 @@
                                         </figure>
                                         @endfor
 
-                                        {{-- Dot navigasi klik untuk pindah foto --}}
                                         <div style="position:absolute;bottom:.5rem;right:.75rem;display:flex;gap:.35rem;z-index:5">
                                             @for($i = 1; $i <= 12; $i++)
                                             <button type="button" @click="galJump({{ $i-1 }})" :style="area==={{ $i-1 }} ? 'background:#fff;transform:scale(1.5)' : 'background:rgba(255,255,255,.5)'" style="width:6px;height:6px;border-radius:50%;border:0;padding:0;cursor:pointer;transition:all .2s" :aria-label="'Foto {{ $i }}'"></button>
@@ -428,6 +729,7 @@
                                     </div>
                                 </section>
 
+                                {{-- ═══ DAFTAR VENUE DENGAN PREVIEW DI SETIAP KARTU ═══ --}}
                                 <section x-show="form.booking_type === 'room'" x-cloak aria-labelledby="venue-title">
                                     <h2 id="venue-title" class="nss-display nss-areas-head">Pilih meeting room atau venue</h2>
                                     <div class="nss-venues">
@@ -435,41 +737,84 @@
                                             @php
                                                 $minimumAttendees = $room->minimumAttendees();
                                                 $capacityBelowMinimum = $room->capacity < $minimumAttendees;
+                                                $roomImages = $roomImagesMap[(string) $room->id] ?? collect();
                                             @endphp
-                                            <button type="button" class="nss-venue"
+                                            <div role="button"
+                                                tabindex="{{ $capacityBelowMinimum ? '-1' : '0' }}"
+                                                class="nss-venue {{ $capacityBelowMinimum ? 'is-disabled' : '' }}"
+                                                :class="{ 'is-selected': String(form.room_id) === '{{ $room->id }}' }"
                                                 @click="selectRoom('{{ $room->id }}')"
-                                                :disabled="@js($capacityBelowMinimum)"
+                                                @keydown.enter.prevent="selectRoom('{{ $room->id }}')"
+                                                @keydown.space.prevent="selectRoom('{{ $room->id }}')"
+                                                :aria-disabled="@js($capacityBelowMinimum)"
                                                 :aria-pressed="String(form.room_id) === '{{ $room->id }}'">
-                                                @if($room->image_url)
-                                                    <img src="{{ $room->image_url }}" alt="" class="nss-venue-img" loading="lazy">
-                                                @endif
-                                                <span class="nss-venue-body">
-                                                    <span class="nss-venue-head">
-                                                        <span class="nss-venue-name">{{ $room->name }}</span>
+
+                                                {{-- Area Foto & Tombol Preview per Venue --}}
+                                                <div class="nss-venue-media">
+                                                    @if($roomImages->isNotEmpty())
+                                                        @foreach($roomImages as $imgIdx => $imgUrl)
+                                                            <img x-show="getVenueSlide('{{ $room->id }}') === {{ $imgIdx }}"
+                                                                src="{{ $imgUrl }}"
+                                                                alt="Preview {{ $room->name }}"
+                                                                class="nss-venue-img"
+                                                                loading="lazy">
+                                                        @endforeach
+
+                                                        @if($roomImages->count() > 1)
+                                                            <span class="nss-venue-photo-count" x-text="(getVenueSlide('{{ $room->id }}') + 1) + '/{{ $roomImages->count() }}'"></span>
+                                                            <button type="button" class="nss-venue-slide-btn prev"
+                                                                @click.stop="stepVenueSlide('{{ $room->id }}', -1, {{ $roomImages->count() }})"
+                                                                aria-label="Foto sebelumnya">
+                                                                <svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 19l-7-7 7-7"/></svg>
+                                                            </button>
+                                                            <button type="button" class="nss-venue-slide-btn next"
+                                                                @click.stop="stepVenueSlide('{{ $room->id }}', 1, {{ $roomImages->count() }})"
+                                                                aria-label="Foto berikutnya">
+                                                                <svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7"/></svg>
+                                                            </button>
+                                                        @endif
+                                                    @else
+                                                        <div class="nss-venue-img-fallback nss-display">{{ $room->name }}</div>
+                                                    @endif
+
+                                                    <button type="button"
+                                                        class="nss-venue-preview-btn"
+                                                        @click.stop="openVenuePreview('{{ $room->id }}')">
+                                                        <svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                                                        <span>Lihat Preview</span>
+                                                    </button>
+                                                </div>
+
+                                                {{-- Informasi Venue --}}
+                                                <div class="nss-venue-body">
+                                                    <div class="nss-venue-head">
+                                                        <div>
+                                                            <div class="nss-venue-name">{{ $room->name }}</div>
+                                                            <div class="nss-venue-type">{{ $room->type }}</div>
+                                                        </div>
                                                         <span class="nss-dot" aria-hidden="true"></span>
-                                                    </span>
-                                                    <span class="nss-venue-type">{{ $room->type }}</span>
-                                                    <span class="nss-venue-spec">
+                                                    </div>
+                                                    <div class="nss-venue-spec">
                                                         <span>Kapasitas <b>{{ $room->capacity }}</b> orang</span>
                                                         <span>Minimum <b>{{ $minimumAttendees }}</b> orang</span>
-                                                    </span>
+                                                    </div>
                                                     @if($capacityBelowMinimum)
                                                         <span class="nss-venue-warn">Belum bisa dipesan: kapasitas di bawah minimum pemesanan. Hubungi admin.</span>
                                                     @endif
                                                     @if($room->description)
-                                                        <span class="nss-venue-desc">{{ $room->description }}</span>
+                                                        <p class="nss-venue-desc">{{ $room->description }}</p>
                                                     @endif
                                                     @if($room->facilities)
-                                                        <span class="nss-venue-fac">{{ implode(', ', $room->facilities) }}</span>
+                                                        <p class="nss-venue-fac">{{ implode(', ', $room->facilities) }}</p>
                                                     @endif
-                                                </span>
-                                            </button>
+                                                </div>
+                                            </div>
                                         @empty
                                             <p class="nss-note">Belum ada venue yang tersedia. Silakan hubungi admin.</p>
                                         @endforelse
                                     </div>
                                     @if($rooms->isNotEmpty())
-                                        <p class="nss-note">Paket sewa dipilih di langkah berikutnya.</p>
+                                        <p class="nss-note">Tap kartu untuk memilih venue, atau tekan "Lihat Preview" untuk melihat detail ruangan. Paket sewa dipilih di langkah berikutnya.</p>
                                     @endif
                                 </section>
                             </div>
@@ -758,6 +1103,32 @@
                                         placeholder="nama@email.com">
                                 </div>
 
+                                {{-- ═══ METODE PEMBAYARAN (ONLINE / ONSITE) ═══ --}}
+                                <fieldset class="nss-pay-fieldset">
+                                    <legend class="nss-label">Metode pembayaran</legend>
+                                    <div class="nss-pay-options">
+                                        <label>
+                                            <input type="radio" name="payment_method" value="online" x-model="form.payment_method" class="nss-radio">
+                                            <span class="nss-tarif nss-pay-card">
+                                                <span class="nss-dot"></span>
+                                                <span class="nss-pay-name">Bayar Online</span>
+                                                <span class="nss-pay-desc">Lanjutkan ke pembayaran digital</span>
+                                            </span>
+                                        </label>
+                                        <label>
+                                            <input type="radio" name="payment_method" value="onsite" x-model="form.payment_method" class="nss-radio">
+                                            <span class="nss-tarif nss-pay-card">
+                                                <span class="nss-dot"></span>
+                                                <span class="nss-pay-name">Bayar di Tempat</span>
+                                                <span class="nss-pay-desc">Kunci jadwal di web dan lunasi langsung di lokasi.</span>
+                                            </span>
+                                        </label>
+                                    </div>
+                                    @error('payment_method')
+                                        <p class="nss-field-error">{{ $message }}</p>
+                                    @enderror
+                                </fieldset>
+
                                 {{-- ═══ UPLOAD KTM (KHUSUS MAHASISWA) ═══ --}}
                                 <div x-show="form.booking_type === 'open_space' && form.category === 'mahasiswa'" x-cloak
                                     x-transition:enter="nss-enter" x-transition:enter-start="nss-enter-from" x-transition:enter-end="nss-enter-to"
@@ -768,7 +1139,6 @@
                                     </p>
 
                                     <div class="nss-upload-box" :class="{ 'has-file': ktmFileName, 'has-error': ktmFileError }">
-                                        {{-- x-ref="ktmInput" dipakai tombol hapus untuk mereset input file --}}
                                         <input type="file"
                                             name="ktm_file"
                                             id="ktm_file"
@@ -840,6 +1210,10 @@
                                         </template>
                                     </dd>
                                 </div>
+                                <div class="nss-row" x-show="step === 4">
+                                    <dt>Pembayaran</dt>
+                                    <dd x-text="paymentMethodLabel()"></dd>
+                                </div>
                             </dl>
 
                             <div class="nss-divider"></div>
@@ -899,25 +1273,142 @@
 
                 <button type="submit" class="nss-btn" x-show="step === 4" x-cloak :disabled="isSubmitting">
                     <svg class="nss-spin" x-show="isSubmitting" width="16" height="16" fill="none" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" opacity=".25"/><path d="M21 12a9 9 0 00-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
-                    <span x-text="isSubmitting ? 'Memproses...' : 'Bayar sekarang'"></span>
+                    <span x-text="submitLabel()"></span>
                 </button>
             </div>
         </form>
     </main>
+
+    {{-- ═══ MODAL PREVIEW VENUE DENGAN CAROUSEL ═══ --}}
+    <div x-show="previewRoom" x-cloak
+        class="nss-modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="previewRoom ? 'Preview ' + previewRoom.name : 'Preview venue'"
+        @click.self="closeVenuePreview()">
+        <div class="nss-modal-card" x-show="previewRoom">
+            <div class="nss-modal-carousel"
+                @touchstart.passive="modalTouchX = $event.changedTouches[0].clientX"
+                @touchend.passive="swipeModal($event.changedTouches[0].clientX)">
+
+                <template x-if="previewRoom && previewRoom.images.length > 0">
+                    <div class="nss-modal-track" :style="`transform: translateX(-${previewSlideIndex * 100}%)`">
+                        <template x-for="(imgUrl, idx) in previewRoom.images" :key="idx">
+                            <div class="nss-modal-slide">
+                                <img :src="imgUrl" :alt="'Preview ' + previewRoom.name + ' #' + (idx + 1)" class="nss-venue-img">
+                            </div>
+                        </template>
+                    </div>
+                </template>
+                <template x-if="previewRoom && previewRoom.images.length === 0">
+                    <div class="nss-venue-img-fallback nss-display" x-text="previewRoom?.name"></div>
+                </template>
+
+                <template x-if="previewRoom && previewRoom.images.length > 0">
+                    <div>
+                        <span class="nss-venue-photo-count" x-text="(previewSlideIndex + 1) + ' / ' + previewRoom.images.length"></span>
+                        <button type="button" class="nss-venue-slide-btn prev"
+                            :disabled="previewRoom.images.length <= 1"
+                            @click="stepModalSlide(-1)"
+                            aria-label="Foto sebelumnya">
+                            <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M15 19l-7-7 7-7"/></svg>
+                        </button>
+                        <button type="button" class="nss-venue-slide-btn next"
+                            :disabled="previewRoom.images.length <= 1"
+                            @click="stepModalSlide(1)"
+                            aria-label="Foto berikutnya">
+                            <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7"/></svg>
+                        </button>
+                        <div class="nss-modal-dots">
+                            <template x-for="(_, idx) in previewRoom.images" :key="idx">
+                                <button type="button"
+                                    class="nss-modal-dot"
+                                    :class="{ 'is-active': previewSlideIndex === idx }"
+                                    @click="previewSlideIndex = idx"
+                                    :aria-label="'Foto ' + (idx + 1)"></button>
+                            </template>
+                        </div>
+                    </div>
+                </template>
+
+                <button type="button" class="nss-modal-close" @click="closeVenuePreview()" aria-label="Tutup preview">
+                    <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+            </div>
+
+            {{-- Strip Thumbnail di bawah Carousel --}}
+            <div class="nss-modal-thumbs" x-show="previewRoom && previewRoom.images.length > 0">
+                <template x-for="(imgUrl, idx) in (previewRoom?.images || [])" :key="idx">
+                    <button type="button"
+                        class="nss-modal-thumb"
+                        :class="{ 'is-active': previewSlideIndex === idx }"
+                        @click="previewSlideIndex = idx"
+                        :aria-label="'Pilih foto ' + (idx + 1)">
+                        <img :src="imgUrl" :alt="'Thumbnail ' + (idx + 1)">
+                    </button>
+                </template>
+            </div>
+
+            <div class="nss-modal-body" x-show="previewRoom">
+                <div>
+                    <h3 class="nss-display" style="font-size:1.125rem;font-weight:700" x-text="previewRoom?.name"></h3>
+                    <p class="nss-venue-type" x-text="previewRoom?.type"></p>
+                </div>
+
+                <div class="nss-venue-spec">
+                    <span>Kapasitas <b x-text="previewRoom?.capacity"></b> orang</span>
+                    <span>Minimum <b x-text="previewRoom?.minimum_attendees"></b> orang</span>
+                </div>
+
+                <p x-show="previewRoom && previewRoom.capacity < previewRoom.minimum_attendees" class="nss-venue-warn">
+                    Belum bisa dipesan: kapasitas di bawah minimum pemesanan. Hubungi admin.
+                </p>
+
+                <p x-show="previewRoom?.description" style="font-size:.875rem;line-height:1.5;color:var(--nss-muted)" x-text="previewRoom?.description"></p>
+
+                <div x-show="previewRoom && previewRoom.facilities.length > 0">
+                    <p style="font-size:.75rem;font-weight:600;color:var(--nss-muted);margin-bottom:.375rem">Fasilitas ruangan</p>
+                    <div class="nss-modal-fac-list">
+                        <template x-for="fac in (previewRoom?.facilities || [])" :key="fac">
+                            <span class="nss-modal-fac-tag" x-text="fac"></span>
+                        </template>
+                    </div>
+                </div>
+            </div>
+
+            <div class="nss-modal-foot">
+                <button type="button" class="nss-modal-btn-secondary" @click="closeVenuePreview()">Tutup</button>
+                <button type="button"
+                    class="nss-btn"
+                    style="height:2.75rem"
+                    :disabled="!previewRoom || previewRoom.capacity < previewRoom.minimum_attendees"
+                    @click="selectRoom(previewRoom.id); closeVenuePreview()">
+                    <span x-text="previewRoom && String(form.room_id) === String(previewRoom.id) ? '✓ Venue Terpilih' : 'Pilih Venue Ini'"></span>
+                </button>
+            </div>
+        </div>
+    </div>
 </div>
 
 <script>
 @php
-    $bookingRooms = $rooms->map(fn ($room) => [
-        'id' => (string) $room->id,
-        'name' => $room->name,
-        'capacity' => (int) $room->capacity,
-        'minimum_attendees' => $room->minimumAttendees(),
-    ])->values();
+    $bookingRooms = $rooms->map(function ($room) use ($roomImagesMap) {
+        return [
+            'id' => (string) $room->id,
+            'name' => $room->name,
+            'type' => $room->type,
+            'capacity' => (int) $room->capacity,
+            'minimum_attendees' => $room->minimumAttendees(),
+            'description' => $room->description ?? '',
+            'facilities' => array_values($room->facilities ?? []),
+            'images' => $roomImagesMap[(string) $room->id] ?? [],
+        ];
+    })->values();
 @endphp
 function bookingWizard() {
     const PRICES = { mahasiswa: 35000, umum: 55000 };
     const NAMES = { mahasiswa: 'Mahasiswa', umum: 'Umum' };
+    const PAYMENT_LABELS = { online: 'Bayar Online', onsite: 'Bayar di Tempat' };
     const VENUES = @json($bookingRooms);
     const VENUE_PACKAGES = @json($venuePackages);
     const VENUE_SERVICE_CHARGE_PERCENT = {{ (float) $venueServiceChargePercent }};
@@ -932,12 +1423,13 @@ function bookingWizard() {
         'Pilih Open Space atau venue privat yang ingin dipesan.',
         'Pilih tanggal, paket, dan jadwal penggunaan.',
         'Opsional. Boleh dilewati.',
-        'Isi data untuk pesanan ini.'
+        'Isi data dan pilih metode pembayaran untuk pesanan ini.'
     ];
     const HOME_URL = '{{ url('/') }}';
     const catalog = @json($catalog);
     const oldProducts = @json(old('products', []));
     const oldCategory = @json(old('visitor_category', request('tarif', 'mahasiswa')));
+    const oldPaymentMethod = @json(old('payment_method', 'online'));
     const oldDuration = parseInt(@json(old('duration', 1)), 10);
     const oldDate = @json(old('date', ''));
     const oldRoomId = @json((string) old('room_id', ''));
@@ -967,10 +1459,14 @@ function bookingWizard() {
         ktmFileError: '',
         bumped: false,
         area: 0,
-        galTimer: null,   // timer slideshow galeri foto
-        galCount: 12,     // total foto galeri
+        galTimer: null,
+        galCount: 12,
         touchX: 0,
-        areaCount: 1, // Disesuaikan menjadi 1 untuk open space statis
+        modalTouchX: 0,
+        areaCount: 1,
+        venueSlides: {},
+        previewRoom: null,
+        previewSlideIndex: 0,
         labels: ['Tarif', 'Tanggal', 'Tambahan', 'Pemesan'],
         timeOptions: TIME_OPTIONS,
         arrivalTimes: TIME_OPTIONS.slice(0, -1),
@@ -987,6 +1483,7 @@ function bookingWizard() {
             room_id: oldRoomId,
             venue_package: oldVenuePackage,
             category: PRICES[oldCategory] ? oldCategory : 'mahasiswa',
+            payment_method: PAYMENT_LABELS[oldPaymentMethod] ? oldPaymentMethod : 'online',
             dates: @json(old('dates', [])),
             schedules: {},
             visitor_count: @json(old('visitor_count', '')),
@@ -999,7 +1496,6 @@ function bookingWizard() {
         },
 
         init() {
-            // Normalisasi: ambil 10 karakter pertama (YYYY-MM-DD), jaga-jaga kalau formatnya datetime
             this.blocked = JSON.parse(document.getElementById('booking-wizard').dataset.blocked || '[]')
                 .map(d => String(d).slice(0, 10));
             if (!Array.isArray(this.form.dates)) this.form.dates = [];
@@ -1032,7 +1528,6 @@ function bookingWizard() {
                 this.bumped = false;
                 requestAnimationFrame(() => requestAnimationFrame(() => { this.bumped = true; }));
             });
-            // Mulai slideshow galeri otomatis setiap 3 detik
             this.galTimer = setInterval(() => { this.area = (this.area + 1) % this.galCount; }, 3000);
             this.checkAvailabilityForSelectedDates();
         },
@@ -1042,16 +1537,43 @@ function bookingWizard() {
             this.area = (this.area + delta + this.areaCount) % this.areaCount;
             if (focusTab) this.$nextTick(() => document.getElementById('area-tab-' + this.area)?.focus());
         },
-        // Swipe galeri: geser kiri/kanan pindah foto
         swipe(endX) {
             const dx = endX - this.touchX;
             if (Math.abs(dx) > 45) this.galJump((this.area + (dx < 0 ? 1 : -1) + this.galCount) % this.galCount);
         },
-        // Klik dot: loncat ke foto tertentu, reset timer
         galJump(idx) {
             this.area = idx;
             clearInterval(this.galTimer);
             this.galTimer = setInterval(() => { this.area = (this.area + 1) % this.galCount; }, 3000);
+        },
+
+        // ── Preview & Carousel per Venue ────────────────────────────────
+        getVenueSlide(roomId) {
+            return this.venueSlides[String(roomId)] || 0;
+        },
+        stepVenueSlide(roomId, delta, total) {
+            if (!total || total <= 1) return;
+            const key = String(roomId);
+            const current = this.venueSlides[key] || 0;
+            this.venueSlides = { ...this.venueSlides, [key]: (current + delta + total) % total };
+        },
+        openVenuePreview(roomId) {
+            const room = VENUES.find(item => String(item.id) === String(roomId));
+            if (!room) return;
+            this.previewRoom = room;
+            this.previewSlideIndex = this.getVenueSlide(roomId);
+        },
+        closeVenuePreview() {
+            this.previewRoom = null;
+        },
+        stepModalSlide(delta) {
+            if (!this.previewRoom || this.previewRoom.images.length <= 1) return;
+            const total = this.previewRoom.images.length;
+            this.previewSlideIndex = (this.previewSlideIndex + delta + total) % total;
+        },
+        swipeModal(endX) {
+            const dx = endX - this.modalTouchX;
+            if (Math.abs(dx) > 40) this.stepModalSlide(dx < 0 ? 1 : -1);
         },
 
         stepTitle() { return TITLES[this.step - 1]; },
@@ -1084,7 +1606,7 @@ function bookingWizard() {
             const ktmInput = event.target.elements.namedItem('ktm_file');
             if (this.form.booking_type === 'open_space' && this.form.category === 'mahasiswa' && ktmInput.files.length === 0) {
                 event.preventDefault();
-                this.ktmFileError = 'Silakan pilih file KTM sebelum melanjutkan pembayaran.';
+                this.ktmFileError = 'Silakan pilih file KTM sebelum melanjutkan reservasi.';
                 this.$nextTick(() => {
                     document.getElementById('ktm-file-error')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 });
@@ -1303,6 +1825,13 @@ function bookingWizard() {
         nextLabel() {
             if (this.step === 3) return this.cartCount() === 0 ? 'Lewati' : 'Lanjutkan';
             return 'Lanjutkan';
+        },
+        paymentMethodLabel() {
+            return PAYMENT_LABELS[this.form.payment_method] || 'Bayar Online';
+        },
+        submitLabel() {
+            if (this.isSubmitting) return 'Memproses...';
+            return this.form.payment_method === 'onsite' ? 'Konfirmasi reservasi' : 'Bayar sekarang';
         },
 
         pricePerDay() { return PRICES[this.form.category] || PRICES.mahasiswa; },

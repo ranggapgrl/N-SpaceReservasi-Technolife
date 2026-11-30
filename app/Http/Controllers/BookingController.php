@@ -153,8 +153,10 @@ class BookingController extends Controller
             'products' => 'nullable|array',
             'customer_email' => 'required|email:rfc|max:255',
             'facility_notes' => 'nullable|string|max:1000',
+            'payment_method' => ['required', 'in:online,onsite'],
         ]);
 
+        $paymentMethod = $validated['payment_method'];
         $dates = $this->resolveBookingDates($validated);
         $firstDate = $dates[0];
         $duration = count($dates);
@@ -307,21 +309,23 @@ class BookingController extends Controller
                 $booking->items()->create($item);
             }
 
-            // ── Buat Record Payment (status awal: pending) ─────────────────────
+            // ── Buat Record Payment ───────────────────────────────────────────
             $payment = $booking->payment()->create([
                 'booking_id' => $booking->id,
                 'amount' => $totalPrice,
-                'status' => 'pending',
+                'payment_method' => $paymentMethod,
+                'status' => $paymentMethod === 'onsite' ? 'unpaid_onsite' : 'pending',
             ]);
             $booking->setRelation('payment', $payment);
 
-            // ── Buat Transaksi Pembayaran (Midtrans / fallback) ───────────────
-            // Dipanggil SEBELUM commit: jika Midtrans gagal, seluruh booking
-            // di-rollback sehingga tidak ada booking "pending" yang menggantung
-            // dan menahan slot ruangan.
-            $paymentUrl = $paymentService->createTransaction($booking);
+            $redirectUrl = route('booking.success', $booking->booking_code);
 
-            // ── Simpan Kode Booking ke Cookie Browser (sesuai dengan settingan) ───────────────
+            // Jika pembayaran online, buat transaksi ke payment gateway sebelum commit
+            if ($paymentMethod === 'online') {
+                $redirectUrl = $paymentService->createTransaction($booking);
+            }
+
+            // ── Simpan Kode Booking ke Cookie Browser ───────────────────────────
             $history = json_decode($request->cookie('nss_booking_history', '[]'), true);
             if (! is_array($history)) {
                 $history = [];
@@ -331,10 +335,9 @@ class BookingController extends Controller
             }
             Cookie::queue('nss_booking_history', json_encode($history), 30);
 
-            // Semua langkah berhasil
             DB::commit();
 
-            return redirect()->to($paymentUrl);
+            return redirect()->to($redirectUrl);
 
         } catch (\Throwable $e) {
             if (DB::transactionLevel() > 0) {
@@ -363,7 +366,7 @@ class BookingController extends Controller
     //  success() — Halaman Sukses Booking
     // ═══════════════════════════════════════════════
     /**
-     * Halaman ini hanya menampilkan status booking; konfirmasi lunas dilakukan lewat notifikasi Midtrans.
+     * Halaman ini menampilkan status booking; untuk pembayaran online, sinkronisasi lunas dilakukan lewat Midtrans.
      */
     public function success($bookingCode, PaymentServiceInterface $paymentService)
     {
@@ -372,10 +375,11 @@ class BookingController extends Controller
             ->orWhere('id', $bookingCode)
             ->firstOrFail();
 
-        // Jika pembayaran masih pending, coba sinkronkan statusnya langsung dari Midtrans
-        if ($booking->payment && $booking->payment->status === 'pending') {
+        $isOnsite = ($booking->payment?->payment_method === 'onsite') || ($booking->payment?->status === 'unpaid_onsite');
+
+        // Jika pembayaran online dan masih pending, coba sinkronkan statusnya dari Midtrans
+        if (! $isOnsite && $booking->payment && $booking->payment->status === 'pending') {
             try {
-                // Memanggil status transaksi dari API Midtrans berdasarkan booking_code (order_id)
                 $statusResponse = Transaction::status(
                     $booking->payment->midtrans_order_id ?? $booking->booking_code
                 );
@@ -397,12 +401,10 @@ class BookingController extends Controller
                             $booking->update(['status' => 'confirmed']);
                         });
 
-                        // Refresh relasi payment setelah di-update
                         $booking->load('payment');
                     }
                 }
             } catch (\Throwable $e) {
-                // Abaikan error jika transaksi belum terdaftar di API Midtrans / simulasi lokal
                 Log::info('Gagal sinkronisasi status otomatis di halaman success: '.$e->getMessage());
             }
         }

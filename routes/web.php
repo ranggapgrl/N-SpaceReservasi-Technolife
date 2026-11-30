@@ -10,27 +10,7 @@ use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\RoomController;
 use App\Http\Controllers\Admin\BookingController as AdminBookingController;
 use App\Http\Controllers\Admin\ProductController;
-use App\Http\Controllers\Admin\BlockedDateController; // Tambahan: kelola tanggal diblokir
-
-/*
-|--------------------------------------------------------------------------
-| Web Routes — N-Space Booking
-|--------------------------------------------------------------------------
-|
-| Route dikelompokkan berdasarkan fungsinya:
-|  1. Halaman publik (landing, booking flow)
-|  2. Checkout dan pembayaran
-|  3. Status booking tanpa login
-|  4. Admin authentication
-|  5. Admin dashboard (dilindungi middleware 'auth')
-|
-| Cara membaca route:
-|  Route::get('/url', [ControllerClass::class, 'methodName'])->name('nama.route')
-|  - GET  = hanya untuk menampilkan halaman (tidak mengubah data)
-|  - POST = mengirim data dari form
-|  - PATCH/PUT = memperbarui sebagian data
-|  - DELETE = menghapus data
-*/
+use App\Http\Controllers\Admin\BlockedDateController; 
 
 // ── Halaman Utama ──────────────────────────────────────────────────────────
 Route::get('/', [HomeController::class, 'index']);
@@ -82,37 +62,37 @@ Route::post('/admin/logout', [AuthController::class, 'logout'])->name('admin.log
 Route::middleware('auth')->prefix('admin')->name('admin.')->group(function () {
 
     // Dashboard utama admin
-    Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
+Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
 
     // ── Manajemen Ruangan ──────────────────────────────────────────────────
-    Route::resource('rooms', RoomController::class);
+Route::resource('rooms', RoomController::class);
 
     // ── Manajemen Booking ──────────────────────────────────────────────────
     // Route::resource menghasilkan: index, create, store, show, edit, update, destroy
-    Route::resource('bookings', AdminBookingController::class);
+Route::resource('bookings', AdminBookingController::class);
 
     // Route tambahan untuk verifikasi KTM (di luar standar resource)
     // Menggunakan PATCH karena hanya mengubah sebagian data (ktm_status)
-    Route::patch('bookings/{booking}/ktm/approve', [AdminBookingController::class, 'approveKtm'])
-         ->name('bookings.ktm.approve');
-    Route::patch('bookings/{booking}/ktm/reject', [AdminBookingController::class, 'rejectKtm'])
-         ->name('bookings.ktm.reject');
+Route::patch('bookings/{booking}/ktm/approve', [AdminBookingController::class, 'approveKtm'])
+     ->name('bookings.ktm.approve');
+Route::patch('bookings/{booking}/ktm/reject', [AdminBookingController::class, 'rejectKtm'])
+     ->name('bookings.ktm.reject');
 
     // Route untuk melihat file KTM privat (hanya admin yang bisa akses)
     // Menggunakan GET karena hanya membaca/menampilkan file
-    Route::get('bookings/{booking}/ktm/view', [AdminBookingController::class, 'viewKtm'])
-         ->name('bookings.ktm.view');
+Route::get('bookings/{booking}/ktm/view', [AdminBookingController::class, 'viewKtm'])
+     ->name('bookings.ktm.view');
 
     // ── Manajemen Produk ───────────────────────────────────────────────────
-    Route::resource('products', ProductController::class);
+Route::resource('products', ProductController::class);
 
     // ── Kelola Tanggal Pemesanan (Blokir/Buka Tanggal) ────────────────────
     // GET    admin/blocked-dates         → daftar tanggal yang diblokir
     // POST   admin/blocked-dates         → tambah tanggal baru yang diblokir
     // DELETE admin/blocked-dates/{id}    → buka kembali tanggal yang sudah diblokir
-    Route::get('blocked-dates', [BlockedDateController::class, 'index'])->name('blocked-dates.index');
-    Route::post('blocked-dates', [BlockedDateController::class, 'store'])->name('blocked-dates.store');
-    Route::delete('blocked-dates/{blockedDate}', [BlockedDateController::class, 'destroy'])->name('blocked-dates.destroy');
-    Route::get('revenue', [DashboardController::class, 'revenue'])->name('revenue.index');
+Route::get('blocked-dates', [BlockedDateController::class, 'index'])->name('blocked-dates.index');
+Route::post('blocked-dates', [BlockedDateController::class, 'store'])->name('blocked-dates.store');
+Route::delete('blocked-dates/{blockedDate}', [BlockedDateController::class, 'destroy'])->name('blocked-dates.destroy');
+Route::get('revenue', [DashboardController::class, 'revenue'])->name('revenue.index');
 
 });
