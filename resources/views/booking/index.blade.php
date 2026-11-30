@@ -912,7 +912,10 @@
                                                                 required class="nss-field">
                                                                 <option value="">Pilih jam</option>
                                                                 <template x-for="time in (form.booking_type === 'room' ? venueStartTimeOptions() : arrivalTimes)" :key="time">
-                                                                    <option :value="time" x-text="time"></option>
+                                                                    <option :value="time"
+                                                                        :disabled="form.booking_type === 'room' && isVenueTimeBooked(date, time)"
+                                                                        x-text="form.booking_type === 'room' && isVenueTimeBooked(date, time) ? `${time} (Penuh)` : time">
+                                                                    </option>
                                                                 </template>
                                                             </select>
                                                         </div>
@@ -1068,6 +1071,14 @@
                             <!-- ============ LANGKAH 4: DATA PEMESAN ============ -->
                             <div x-show="step === 4" x-cloak class="nss-fields"
                                 x-transition:enter="nss-enter" x-transition:enter-start="nss-enter-from" x-transition:enter-end="nss-enter-to">
+
+                                {{-- Jebakan Honeypot & Waktu Muat Form (Tersembunyi dari User) --}}
+                                <div style="position:absolute;left:-9999px;opacity:0;pointer-events:none" aria-hidden="true">
+                                    <label for="website_url">Website</label>
+                                    <input type="text" id="website_url" name="website_url" tabindex="-1" autocomplete="off">
+                                    <input type="hidden" name="form_loaded_at" value="{{ time() }}">
+                                </div>
+
                                 <div>
                                     <label for="customer_name" class="nss-label">Nama lengkap</label>
                                     <input type="text" id="customer_name" name="customer_name" x-model="form.customer_name" required
@@ -1091,7 +1102,8 @@
                                     <label for="customer_phone" class="nss-label">Nomor WhatsApp</label>
                                     <input type="tel" id="customer_phone" name="customer_phone" x-model="form.customer_phone" required
                                         autocomplete="tel" inputmode="tel"
-                                        pattern="^(\+62|62|0)8[0-9]{8,12}$" title="Contoh: 081234567890"
+                                        pattern="^(\+62|62|0)8(1[1-9]|2[1-3]|3[1-38]|5[1-35-9]|7[78]|8[1-9]|9[5-9])[0-9]{6,9}$"
+                                        title="Masukkan nomor seluler Indonesia yang valid (contoh: 081234567890)"
                                         class="nss-field" placeholder="08xxxxxxxxxx">
                                     <p class="nss-note">Gunakan nomor WhatsApp yang aktif.</p>
                                 </div>
@@ -1181,7 +1193,6 @@
                                         <span>KTM diperlukan untuk mendapatkan tarif mahasiswa (Rp35.000/hari). File akan diverifikasi oleh admin.</span>
                                     </div>
                                 </div>
-
                             </div>
                         </div>
                     </div>
@@ -1412,6 +1423,7 @@ function bookingWizard() {
     const VENUES = @json($bookingRooms);
     const VENUE_PACKAGES = @json($venuePackages);
     const VENUE_SERVICE_CHARGE_PERCENT = {{ (float) $venueServiceChargePercent }};
+    const BOOKED_VENUE_SLOTS = @json($bookedVenueSlots ?? []);
     const BOOKING_CHECK_URL = @json(route('booking.check'));
     const OPEN_SPACE_CAPACITY = {{ (int) config('booking.open_space_capacity', 50) }};
     const TITLES = ['Pilih tempat', 'Pilih tanggal dan jadwal', 'Snack dan minuman', 'Data pemesan'];
@@ -1747,6 +1759,7 @@ function bookingWizard() {
 
             this.form.room_id = String(roomId);
             if (this.form.visitor_count > this.visitorCapacity()) this.form.visitor_count = '';
+            this.normalizeVenueStartTimes();
             this.checkAvailabilityForSelectedDates();
         },
         selectedPackage() {
@@ -1865,10 +1878,33 @@ function bookingWizard() {
                 ? this.venueDepartureTime(date)
                 : (this.form.schedules[date]?.departure_time || '');
         },
+        timeToMinutes(timeStr) {
+            if (!timeStr) return 0;
+            const [h, m] = timeStr.split(':').map(Number);
+            return (h * 60) + m;
+        },
+        isVenueTimeBooked(date, startTime) {
+            if (this.form.booking_type !== 'room' || !this.form.room_id || !this.selectedPackage()) {
+                return false;
+            }
+            const slots = BOOKED_VENUE_SLOTS[String(this.form.room_id)]?.[date] || [];
+            if (!slots.length) return false;
+
+            const startMin = this.timeToMinutes(startTime);
+            const endMin = startMin + (this.selectedPackage().duration_hours * 60);
+
+            return slots.some(slot => {
+                const bookedStart = this.timeToMinutes(slot.start);
+                const bookedEnd = this.timeToMinutes(slot.end);
+                return startMin < bookedEnd && endMin > bookedStart;
+            });
+        },
         normalizeVenueStartTimes() {
             this.form.dates.forEach(date => {
-                if (!this.venueStartTimeOptions().includes(this.form.schedules[date]?.arrival_time)) {
+                const current = this.form.schedules[date]?.arrival_time;
+                if (!this.venueStartTimeOptions().includes(current) || this.isVenueTimeBooked(date, current)) {
                     this.form.schedules[date].arrival_time = '';
+                    this.availability[date] = { status: 'idle', message: '' };
                 }
             });
         },

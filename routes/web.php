@@ -95,4 +95,9 @@ Route::post('blocked-dates', [BlockedDateController::class, 'store'])->name('blo
 Route::delete('blocked-dates/{blockedDate}', [BlockedDateController::class, 'destroy'])->name('blocked-dates.destroy');
 Route::get('revenue', [DashboardController::class, 'revenue'])->name('revenue.index');
 
+// booking dalam 1 ip hanya 5 kali
+Route::post('/booking', [BookingController::class, 'store'])
+    ->middleware('throttle:5,1')
+    ->name('booking.store');
+
 });

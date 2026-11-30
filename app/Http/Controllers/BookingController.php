@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Midtrans\Transaction;
+use App\Models\BookingDate;
 
 class BookingController extends Controller
 {
@@ -31,39 +32,43 @@ class BookingController extends Controller
     // ═══════════════════════════════════════════════
     //  index() — Halaman Form Booking
     // ═══════════════════════════════════════════════
-    public function index()
-    {
-        // Ambil data produk/snack tambahan yang aktif
-        $products = Product::where('is_active', true)->get();
-        $rooms = Room::where('status', 'active')->orderBy('name')->get();
-        $venuePackages = config('booking.venue_packages');
-        $venueServiceChargePercent = config('booking.venue_service_charge_percent');
+public function index()
+{
+    $products = Product::where('is_active', true)->get();
+    $rooms = Room::where('status', 'active')->orderBy('name')->get();
+    $venuePackages = config('booking.venue_packages');
+    $venueServiceChargePercent = config('booking.venue_service_charge_percent');
+    $blockedDates = BlockedDate::pluck('date')->map(fn ($d) => $d->format('Y-m-d'))->toArray();
 
-        // Ambil daftar tanggal yang diblokir oleh admin
-        $blockedDates = BlockedDate::pluck('date')->map(fn ($d) => $d->format('Y-m-d'))->toArray();
+    // Ambil jadwal venue yang sudah terpesan (pending / confirmed) mulai hari ini
+    $bookedVenueSlots = BookingDate::query()
+        ->join('bookings', 'booking_dates.booking_id', '=', 'bookings.id')
+        ->whereNotNull('bookings.room_id')
+        ->whereIn('bookings.status', ['pending', 'confirmed'])
+        ->whereDate('booking_dates.date', '>=', today())
+        ->get([
+            'bookings.room_id',
+            'booking_dates.date',
+            'booking_dates.start_time',
+            'booking_dates.end_time',
+        ])
+        ->groupBy('room_id')
+        ->map(fn ($items) => $items->groupBy(fn ($row) => \Carbon\Carbon::parse($row->date)->format('Y-m-d'))
+            ->map(fn ($rows) => $rows->map(fn ($r) => [
+                'start' => substr($r->start_time, 0, 5),
+                'end' => substr($r->end_time, 0, 5),
+            ])->values())
+        );
 
-        // Tampilkan halaman booking tanpa mengirimkan data $roomTypes
-        return view('booking.index', compact('products', 'rooms', 'blockedDates', 'venuePackages', 'venueServiceChargePercent'));
-    }
+    return view('booking.index', compact(
+        'products',
+        'rooms',
+        'blockedDates',
+        'venuePackages',
+        'venueServiceChargePercent',
+        'bookedVenueSlots'
+    ));
 
-    //  checkAvailability() —
-    public function checkAvailability(Request $request)
-    {
-        $validated = $request->validate([
-            'room_id' => ['nullable', 'integer', 'exists:rooms,id'],
-            'venue_package' => ['required_with:room_id', 'nullable', 'in:per_jam,halfday,fullday'],
-            'dates' => ['required_without:date', 'array', 'min:1', 'max:30'],
-            'dates.*' => ['required', 'date_format:Y-m-d', 'after_or_equal:today', 'distinct'],
-            'date' => ['required_without:dates', 'nullable', 'date_format:Y-m-d', 'after_or_equal:today'],
-            'arrival_times' => ['required_without:arrival_time', 'array'],
-            'arrival_times.*' => ['required', 'date_format:H:i'],
-            'departure_times' => ['required_without_all:departure_time,room_id', 'array'],
-            'departure_times.*' => ['required_without:room_id', 'date_format:H:i'],
-            'arrival_time' => ['required_without:arrival_times', 'date_format:H:i'],
-            'departure_time' => ['required_without_all:departure_times,room_id', 'date_format:H:i'],
-            'duration' => ['required_without:dates', 'integer', 'min:1', 'max:30'],
-            'visitor_count' => ['required', 'integer', 'min:1'],
-        ]);
 
         $dates = $this->resolveBookingDates($validated);
         $blocked = $this->findBlockedDate($dates);
@@ -128,9 +133,17 @@ class BookingController extends Controller
     }
 
     //  store() — Proses Booking Baru
-    public function store(Request $request, PaymentServiceInterface $paymentService)
+public function store(Request $request, PaymentServiceInterface $paymentService)
     {
-        // ── Validasi Input ────────────────────────────────────────────────────
+        // ── 1. Cek Honeypot & Kecepatan Submit (< 5 detik = bot) ──────────────
+        $loadedAt = (int) $request->input('form_loaded_at', 0);
+        if ($request->filled('website_url') || $loadedAt === 0 || (time() - $loadedAt) < 5) {
+            return back()
+                ->withInput()
+                ->with('error', 'Aktivitas mencurigakan terdeteksi. Silakan tunggu beberapa detik lalu coba lagi.');
+        }
+
+        // ── 2. Validasi Input (Termasuk Filter WA & Email) ────────────────────
         $validated = $request->validate([
             'room_id' => ['nullable', 'integer', 'exists:rooms,id'],
             'venue_package' => ['required_with:room_id', 'nullable', 'in:per_jam,halfday,fullday'],
@@ -149,13 +162,86 @@ class BookingController extends Controller
             'visitor_count' => ['required', 'integer', 'min:1'],
             'customer_name' => 'required|string|max:255',
             'institution' => ['required_with:room_id', 'nullable', 'string', 'max:255'],
-            'customer_phone' => 'required|string|max:20',
+            'customer_phone' => [
+                'required',
+                'string',
+                'max:20',
+                'regex:/^(\+62|62|0)8(1[1-9]|2[1-3]|3[1-38]|5[1-35-9]|7[78]|8[1-9]|9[5-9])[0-9]{6,9}$/',
+                function ($attribute, $value, $fail) {
+                    $digits = preg_replace('/\D+/', '', $value);
+                    if (str_starts_with($digits, '62')) {
+                        $digits = '0'.substr($digits, 2);
+                    }
+
+                    $body = substr($digits, 2);
+                    $dummyList = [
+                        '08123456789',
+                        '081234567890',
+                        '0812345678901',
+                        '08987654321',
+                        '089876543210',
+                    ];
+
+                    if (preg_match('/^(\d)\1{6,}$/', $body) || in_array($digits, $dummyList, true)) {
+                        $fail('Nomor WhatsApp terdeteksi tidak valid atau nomor dummy.');
+                    }
+                },
+            ],
             'products' => 'nullable|array',
-            'customer_email' => 'required|email:rfc|max:255',
+            'customer_email' => [
+                'required',
+                'email:rfc',
+                'max:255',
+                function ($attribute, $value, $fail) {
+                    $domain = strtolower(substr(strrchr($value, '@'), 1));
+                    $blockedDomains = [
+                        'mailinator.com',
+                        'tempmail.com',
+                        '10minutemail.com',
+                        'guerrillamail.com',
+                        'yopmail.com',
+                        'trashmail.com',
+                    ];
+
+                    if (in_array($domain, $blockedDomains, true) || ! str_contains($domain, '.')) {
+                        $fail('Gunakan alamat email aktif yang valid (bukan email sementara).');
+                    }
+                },
+            ],
             'facility_notes' => 'nullable|string|max:1000',
             'payment_method' => ['required', 'in:online,onsite'],
+        ], [
+            'customer_phone.regex' => 'Format nomor WhatsApp tidak valid. Gunakan nomor seluler Indonesia yang aktif.',
+            'customer_email.email' => 'Format alamat email tidak valid.',
         ]);
 
+        // Normalisasi nomor WA ke 08xxx agar konsisten saat dicek & disimpan
+        $normalizedPhone = preg_replace('/\D+/', '', $validated['customer_phone']);
+        if (str_starts_with($normalizedPhone, '62')) {
+            $normalizedPhone = '0'.substr($normalizedPhone, 2);
+        }
+        $normalizedEmail = strtolower(trim($validated['customer_email']));
+
+        // ── 4. Batas Maksimal 1 Reservasi Onsite Pending per Nomor / Email ────
+        if ($validated['payment_method'] === 'onsite') {
+            $hasPendingOnsite = Booking::where('status', 'pending')
+                ->whereHas('payment', function ($q) {
+                    $q->where('payment_method', 'onsite')
+                    ->where('status', 'unpaid_onsite');
+                })
+                ->where(function ($q) use ($normalizedPhone, $validated, $normalizedEmail) {
+                    $q->where('customer_phone', $normalizedPhone)
+                    ->orWhere('customer_phone', $validated['customer_phone'])
+                    ->orWhere('customer_email', $normalizedEmail);
+                })
+                ->exists();
+
+            if ($hasPendingOnsite) {
+                return back()
+                    ->withInput()
+                    ->with('error', 'Nomor WhatsApp atau email ini masih memiliki reservasi Bayar di Tempat yang belum diselesaikan.');
+            }
+        }
         $paymentMethod = $validated['payment_method'];
         $dates = $this->resolveBookingDates($validated);
         $firstDate = $dates[0];
@@ -271,7 +357,7 @@ class BookingController extends Controller
             }
 
             // ── Simpan Data Booking ───────────────────────────────────────────
-            $booking = Booking::create([
+$booking = Booking::create([
                 'booking_code' => $bookingCode,
                 'room_id' => $room?->id,
                 'room_name' => $room?->name,
@@ -282,7 +368,8 @@ class BookingController extends Controller
                 'service_charge' => $serviceCharge,
                 'customer_name' => $request->customer_name,
                 'institution' => $room ? $validated['institution'] : null,
-                'customer_phone' => $request->customer_phone,
+                'customer_phone' => $normalizedPhone,
+                'customer_email' => $normalizedEmail,
                 'booking_date' => $firstDate,
                 'start_time' => $schedules[$firstDate]['start_time'],
                 'end_time' => $schedules[$firstDate]['end_time'],
@@ -296,7 +383,6 @@ class BookingController extends Controller
                 'visitor_category' => $visitorCategory,
                 'ktm_path' => $ktmPath,
                 'ktm_status' => $ktmStatus,
-                'customer_email' => $request->customer_email,
             ]);
 
             // Simpan tanggal pilihan satu per satu, bukan sebagai rentang berurutan.
@@ -557,4 +643,67 @@ class BookingController extends Controller
 
         return back()->with('success', 'KTM berhasil diunggah ulang. Menunggu verifikasi admin.');
     }
+public function checkAvailability(Request $request)
+    {
+        // 1. Validasi format input dari frontend (ID venue, paket sewa, daftar tanggal, jam, & jumlah peserta)
+        $validated = $request->validate([
+            'room_id' => ['required', 'integer', 'exists:rooms,id'],
+            'venue_package' => ['required', 'in:per_jam,halfday,fullday'],
+            'dates' => ['required', 'array', 'min:1', 'max:30'],
+            'dates.*' => ['required', 'date_format:Y-m-d', 'after_or_equal:today', 'distinct'],
+            'arrival_times' => ['required', 'array'],
+            'arrival_times.*' => ['required', 'date_format:H:i'],
+            'departure_times' => ['nullable', 'array'],
+            'departure_times.*' => ['nullable', 'date_format:H:i'],
+            'visitor_count' => ['required', 'integer', 'min:1'],
+        ]);
+
+        // 2. Pastikan venue ditemukan dan statusnya masih aktif (bukan nonaktif/maintenance)
+        $room = Room::where('status', 'active')->find($validated['room_id']);
+
+        if (! $room) {
+            return response()->json([
+                'available' => false,
+                'message' => 'Venue ini sedang tidak tersedia untuk pemesanan.',
+            ]);
+        }
+
+        // 3. Cek batas minimum & maksimum kapasitas peserta sesuai aturan masing-masing ruangan
+        if ((int) $validated['visitor_count'] < $room->minimumAttendees() || (int) $validated['visitor_count'] > $room->capacity) {
+            return response()->json([
+                'available' => false,
+                'message' => "Jumlah orang harus antara {$room->minimumAttendees()} sampai {$room->capacity} orang.",
+            ]);
+        }
+
+        // 4. Cek apakah ada tanggal pilihan user yang masuk daftar tanggal tutup (libur/blokir admin)
+        $dates = $this->resolveBookingDates($validated);
+        $blocked = $this->findBlockedDate($dates);
+
+        if ($blocked) {
+            return response()->json([
+                'available' => false,
+                'message' => "Tanggal {$blocked->date->format('Y-m-d')} ditutup oleh admin.",
+            ]);
+        }
+
+        // 5. Hitung jam selesai otomatis berdasarkan durasi paket (per_jam / halfday / fullday)
+        $venuePackage = config('booking.venue_packages.'.$validated['venue_package']);
+        $schedules = $this->resolveBookingSchedules(
+            $validated,
+            $venuePackage ? (int) $venuePackage['duration_hours'] : null
+        );
+
+        // 6. Cek bentrok jadwal di database lewat BookingService (memastikan tidak overlap dengan booking aktif lain)
+        $isAvailable = $this->bookingService->roomIsAvailable($room->id, $schedules);
+
+        // 7. Kembalikan status JSON agar Alpine.js bisa menampilkan pesan hijau/merah & mengaktifkan tombol Lanjutkan
+        return response()->json([
+            'available' => $isAvailable,
+            'message' => $isAvailable
+                ? 'Jadwal tersedia.'
+                : 'Venue sudah dipesan pada salah satu jadwal pilihan.',
+        ]);
+    }
+
 }
