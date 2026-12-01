@@ -659,7 +659,7 @@
                                             <input type="radio" name="booking_type" value="open_space" x-model="form.booking_type" @change="checkAvailabilityForSelectedDates()" class="nss-radio">
                                             <span class="nss-tarif nss-mode-card">
                                                 <span class="nss-dot"></span>
-                                                <span class="nss-mode-name">NEEDS Study Space</span>
+                                                <span class="nss-mode-name"><span style="color: ">NEEDS</span>Study Space</span>
                                                 <span class="nss-mode-desc">Meja bersama untuk belajar, bayar per hari.</span>
                                                 <span class="nss-mode-spec">Kapasitas {{ config('booking.open_space_capacity', 50) }} orang</span>
                                             </span>
