@@ -83,6 +83,12 @@ Route::patch('bookings/{booking}/ktm/reject', [AdminBookingController::class, 'r
 Route::get('bookings/{booking}/ktm/view', [AdminBookingController::class, 'viewKtm'])
      ->name('bookings.ktm.view');
 
+    // Route untuk upload dan melihat file bukti pembayaran (hanya admin)
+Route::post('bookings/{booking}/payment-proof', [AdminBookingController::class, 'uploadPaymentProof'])
+     ->name('bookings.payment-proof.upload');
+Route::get('bookings/{booking}/payment-proof', [AdminBookingController::class, 'showPaymentProof'])
+     ->name('bookings.payment-proof.show');
+
     // ── Manajemen Produk ───────────────────────────────────────────────────
 Route::resource('products', ProductController::class);
 

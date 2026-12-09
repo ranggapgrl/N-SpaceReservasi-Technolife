@@ -13,6 +13,7 @@ class Payment extends Model
     {
         return [
             'expires_at' => 'datetime',
+            'proof_uploaded_at' => 'datetime',
         ];
     }
 

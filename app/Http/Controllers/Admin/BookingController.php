@@ -218,4 +218,59 @@ class BookingController extends Controller
         return redirect()->route('admin.bookings.index')
             ->with('success', 'Data booking berhasil dihapus.');
     }
+    public function uploadPaymentProof(Request $request, Booking $booking)
+{
+    $request->validate([
+        'payment_proof' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:3072'],
+        'mark_as_paid' => ['nullable', 'boolean'],
+    ], [
+        'payment_proof.required' => 'Silakan pilih file bukti pembayaran terlebih dahulu.',
+        'payment_proof.mimes' => 'Format file harus JPG, PNG, WEBP, atau PDF.',
+        'payment_proof.max' => 'Ukuran file maksimal 3 MB.',
+    ]);
+
+    $payment = $booking->payment;
+
+    if (! $payment) {
+        return back()->with('error', 'Data pembayaran untuk reservasi ini tidak ditemukan.');
+    }
+
+    if ($payment->proof_path && Storage::disk('local')->exists($payment->proof_path)) {
+        Storage::disk('local')->delete($payment->proof_path);
+    }
+
+    $extension = $request->file('payment_proof')->getClientOriginalExtension();
+    $fileName = $booking->booking_code . '-' . now()->format('His') . '.' . $extension;
+    $path = $request->file('payment_proof')->storeAs('payment-proofs', $fileName, 'local');
+
+    $paymentData = [
+        'proof_path' => $path,
+        'proof_uploaded_at' => now(),
+    ];
+
+    if ($request->boolean('mark_as_paid')) {
+        $paymentData['status'] = 'paid';
+        $paymentData['paid_at'] = $payment->paid_at ?? now();
+        $paymentData['verified_at'] = $payment->verified_at ?? now();
+    }
+
+    $payment->update($paymentData);
+
+    if ($request->boolean('mark_as_paid') && $booking->status === 'pending') {
+        $booking->update(['status' => 'confirmed']);
+    }
+
+    return back()->with('success', 'Bukti pembayaran berhasil diunggah.');
+}
+
+public function showPaymentProof(Booking $booking)
+{
+    $payment = $booking->payment;
+
+    if (! $payment || ! $payment->proof_path || ! Storage::disk('local')->exists($payment->proof_path)) {
+        abort(404, 'File bukti pembayaran tidak ditemukan.');
+    }
+
+    return Storage::disk('local')->response($payment->proof_path);
+}
 }

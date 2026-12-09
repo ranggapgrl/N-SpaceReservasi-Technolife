@@ -311,6 +311,126 @@
                 </div>
                 @endif
 
+                {{--
+                    SECTION BUKTI / HASIL PEMBAYARAN
+                    Admin mengunggah screenshot bukti transfer / nota pelunasan yang dikirim pelanggan via WhatsApp.
+                --}}
+                @if($booking->payment)
+                <div class="rounded-xl border border-n-border bg-white p-6">
+                    <div class="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                            <h2 class="text-base font-semibold text-n-charcoal">Bukti / hasil pembayaran</h2>
+                            <p class="mt-1 text-sm text-n-gray">Unggah screenshot transfer, bukti EDC, atau nota pelunasan yang dikirim pelanggan via WhatsApp.</p>
+                        </div>
+                        @if($booking->payment->proof_uploaded_at)
+                            <span class="text-xs text-n-gray">
+                                Diunggah {{ $booking->payment->proof_uploaded_at->isoFormat('D MMM Y, HH:mm') }}
+                            </span>
+                        @endif
+                    </div>
+
+                    <div class="mt-4 space-y-4">
+                        @if($booking->payment->proof_path)
+                            @php
+                                $proofExtension = strtolower(pathinfo($booking->payment->proof_path, PATHINFO_EXTENSION));
+                                $proofPreviewUrl = route('admin.bookings.payment-proof.show', $booking);
+                            @endphp
+                            <div class="overflow-hidden rounded-lg border border-n-border bg-n-bg"
+                                 @if(in_array($proofExtension, ['jpg', 'jpeg', 'png', 'webp'], true)) x-data="{ proofPreviewOpen: false }" @keydown.escape.window="proofPreviewOpen = false" @endif>
+                                <div class="border-b border-n-border bg-white px-4 py-3">
+                                    <h3 class="text-sm font-semibold text-n-charcoal">Pratinjau bukti pembayaran</h3>
+                                    <p class="mt-1 text-xs text-n-gray">Arsip bukti transaksi yang telah diunggah admin.</p>
+                                </div>
+
+                                @if(in_array($proofExtension, ['jpg', 'jpeg', 'png', 'webp'], true))
+                                    <button type="button"
+                                            @click="proofPreviewOpen = true"
+                                            aria-label="Perbesar pratinjau bukti pembayaran"
+                                            class="group flex min-h-56 w-full flex-col items-center justify-center gap-2 p-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#B1002C] sm:p-5">
+                                        <img src="{{ $proofPreviewUrl }}"
+                                             alt="Bukti pembayaran {{ $booking->booking_code }}"
+                                             class="max-h-[28rem] w-full rounded-md object-contain">
+                                        <span class="text-xs font-medium text-[#5C3F3F] group-hover:text-[#B1002C]">Klik gambar untuk melihat lebih dekat</span>
+                                    </button>
+
+                                    <div x-show="proofPreviewOpen"
+                                         x-cloak
+                                         x-transition.opacity
+                                         @click.self="proofPreviewOpen = false"
+                                         role="dialog"
+                                         aria-modal="true"
+                                         aria-label="Pratinjau bukti pembayaran ukuran besar"
+                                         class="fixed inset-0 z-[100] flex items-center justify-center bg-[#1B1C1C]/90 p-4 sm:p-8">
+                                        <button type="button"
+                                                @click="proofPreviewOpen = false"
+                                                aria-label="Tutup pratinjau"
+                                                class="absolute right-4 top-4 inline-flex h-11 w-11 items-center justify-center rounded-full bg-white text-[#1B1C1C] transition-colors hover:bg-[#FBF9F8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
+                                            <svg class="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                                            </svg>
+                                        </button>
+                                        <img src="{{ $proofPreviewUrl }}"
+                                             alt="Pratinjau bukti pembayaran ukuran besar {{ $booking->booking_code }}"
+                                             class="max-h-[90vh] max-w-full object-contain">
+                                    </div>
+                                @elseif($proofExtension === 'pdf')
+                                    <iframe src="{{ $proofPreviewUrl }}"
+                                            title="Pratinjau bukti pembayaran {{ $booking->booking_code }}"
+                                            class="h-[32rem] w-full bg-white">
+                                    </iframe>
+                                @else
+                                    <p class="p-4 text-sm text-n-gray">Format dokumen ini belum dapat ditampilkan sebagai pratinjau.</p>
+                                @endif
+                            </div>
+                        @endif
+
+                        <form action="{{ route('admin.bookings.payment-proof.upload', $booking) }}"
+                              method="POST"
+                              enctype="multipart/form-data"
+                              class="space-y-4 rounded-lg border border-n-border bg-n-bg p-4">
+                            @csrf
+
+                            <div>
+                                <label for="payment_proof" class="mb-1.5 block text-sm font-medium text-n-charcoal">
+                                    {{ $booking->payment->proof_path ? 'Ganti file bukti pembayaran' : 'Pilih file bukti pembayaran' }}
+                                </label>
+                                <input type="file"
+                                       id="payment_proof"
+                                       name="payment_proof"
+                                       accept=".jpg,.jpeg,.png,.webp,.pdf"
+                                       required
+                                       class="block w-full rounded-lg border border-n-border bg-white text-sm text-n-charcoal file:mr-4 file:cursor-pointer file:border-0 file:bg-n-primary file:px-4 file:py-2.5 file:text-xs file:font-semibold file:text-white hover:file:bg-n-primary-dark focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-n-primary">
+                                <p class="mt-1.5 text-xs text-n-gray">Format: JPG, PNG, WEBP, atau PDF · Maks. 3 MB</p>
+                                @error('payment_proof')
+                                    <p class="mt-1 text-xs font-medium text-red-600">{{ $message }}</p>
+                                @enderror
+                            </div>
+
+                            @if($booking->payment->status !== 'paid')
+                                <label class="flex cursor-pointer items-start gap-2.5 text-sm text-n-charcoal">
+                                    <input type="checkbox"
+                                           name="mark_as_paid"
+                                           value="1"
+                                           checked
+                                           class="mt-0.5 h-4 w-4 rounded border-n-border text-n-primary focus:ring-n-primary">
+                                    <span>Sekaligus tandai pembayaran <strong>Lunas</strong> dan konfirmasi reservasi</span>
+                                </label>
+                            @endif
+
+                            <div>
+                                <button type="submit"
+                                        class="inline-flex items-center gap-2 rounded-lg bg-n-primary px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-n-primary-dark focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-n-primary">
+                                    <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/>
+                                    </svg>
+                                    <span>{{ $booking->payment->proof_path ? 'Perbarui bukti pembayaran' : 'Upload bukti pembayaran' }}</span>
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+                @endif
+
                 {{-- Daftar produk tambahan jika termasuk dalam booking. --}}
                 @if($booking->items && $booking->items->count())
                 <div class="overflow-hidden rounded-xl border border-n-border bg-white">
